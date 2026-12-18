@@ -1,0 +1,8 @@
+bin/
+dist/
+release/
+*.tar.gz
+*.sha256
+SHA256SUMS
+release.json
+Sing-box/
