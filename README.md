@@ -6,30 +6,10 @@
 
 ## 一键安装
 
-VPS 上 root 执行一条命令（下载部署包、核对 .sha256 校验和、解压、安装；带重试、连接超时和断点续传）：
+VPS 上 root 执行一条命令（加速下载部署包、核对校验和、解压、安装；已有安装会自动升级）：
 
 ```bash
-cd /root && curl -fsSL --retry 3 --connect-timeout 10 -o Sing-box.tar.gz https://github.com/RootCat-dot/sing-box-nodes/releases/latest/download/Sing-box.tar.gz && curl -fsSL --retry 3 --connect-timeout 10 -o Sing-box.tar.gz.sha256 https://github.com/RootCat-dot/sing-box-nodes/releases/latest/download/Sing-box.tar.gz.sha256 && sha256sum -c Sing-box.tar.gz.sha256 && tar --no-same-owner --no-same-permissions -xzf Sing-box.tar.gz && cd Sing-box && bash install.sh
-```
-
-直连 GitHub 慢或下不动时，用 gh-proxy 加速前缀版（部署包和 .sha256 都走加速，校验和仍会核对，加速源返回错误内容会被校验拦下）：
-
-```bash
-cd /root && curl -fsSL --retry 3 --connect-timeout 10 -o Sing-box.tar.gz https://gh-proxy.com/https://github.com/RootCat-dot/sing-box-nodes/releases/latest/download/Sing-box.tar.gz && curl -fsSL --retry 3 --connect-timeout 10 -o Sing-box.tar.gz.sha256 https://gh-proxy.com/https://github.com/RootCat-dot/sing-box-nodes/releases/latest/download/Sing-box.tar.gz.sha256 && sha256sum -c Sing-box.tar.gz.sha256 && tar --no-same-owner --no-same-permissions -xzf Sing-box.tar.gz && cd Sing-box && bash install.sh
-```
-
-没有 curl 时用 wget 版（`-c` 断点续传，同样核对 .sha256）：
-
-```bash
-cd /root && wget -c --tries=3 --timeout=20 -O Sing-box.tar.gz https://github.com/RootCat-dot/sing-box-nodes/releases/latest/download/Sing-box.tar.gz && wget --tries=3 --timeout=20 -O Sing-box.tar.gz.sha256 https://github.com/RootCat-dot/sing-box-nodes/releases/latest/download/Sing-box.tar.gz.sha256 && sha256sum -c Sing-box.tar.gz.sha256 && tar --no-same-owner --no-same-permissions -xzf Sing-box.tar.gz && cd Sing-box && bash install.sh
-```
-
-若下载或 `sha256sum -c` 校验失败，多半是 /root 下留有旧版 Sing-box.tar.gz 残片被续传拼接（或残片已完整导致续传被服务器拒绝），删除 Sing-box.tar.gz 后重跑同一条命令即可，不要跳过校验。注意不要在 git clone 的源码仓库根目录直接运行 install.sh（仓库里没有预编译管理程序），要用上面的 Release 部署包，脚本也会给出中文提示。
-
-已有安装升级同样一条命令（下载新部署包、核对校验和、解压、升级；也可把上面加速版/wget 版的最后一步换成 `bash install.sh --upgrade`，默认安装入口也会自动识别已有安装并升级）：
-
-```bash
-cd /root && curl -fsSL --retry 3 --connect-timeout 10 -o Sing-box.tar.gz https://github.com/RootCat-dot/sing-box-nodes/releases/latest/download/Sing-box.tar.gz && curl -fsSL --retry 3 --connect-timeout 10 -o Sing-box.tar.gz.sha256 https://github.com/RootCat-dot/sing-box-nodes/releases/latest/download/Sing-box.tar.gz.sha256 && sha256sum -c Sing-box.tar.gz.sha256 && tar --no-same-owner --no-same-permissions -xzf Sing-box.tar.gz && cd Sing-box && bash install.sh --upgrade
+cd /root && rm -rf Sing-box Sing-box.tar.gz Sing-box.tar.gz.sha256 && curl -fsSL --retry 3 --connect-timeout 10 -o Sing-box.tar.gz https://gh-proxy.com/https://github.com/RootCat-dot/sing-box-nodes/releases/latest/download/Sing-box.tar.gz && curl -fsSL --retry 3 --connect-timeout 10 -o Sing-box.tar.gz.sha256 https://gh-proxy.com/https://github.com/RootCat-dot/sing-box-nodes/releases/latest/download/Sing-box.tar.gz.sha256 && sha256sum -c Sing-box.tar.gz.sha256 && tar --no-same-owner --no-same-permissions -xzf Sing-box.tar.gz && cd Sing-box && bash install.sh
 ```
 
 部署包只有几 MB，内含 Linux amd64/arm64 原生管理程序，不再内置 sing-box 内核。全新安装时 install.sh 从 SagerNet 官方 GitHub Release 下载对应架构的 sing-box 1.14.4 发行包，校验 SHA256 后取出内核；升级时现有内核校验通过就保留、不下载，现有内核缺失或与固定 SHA256 不符时则下载校验通过的内核到部署包内，由升级程序替换。服务器无需安装 Python/Go/Node，不运行远程脚本。需要 Debian 11+ / Ubuntu 22.04+、systemd 247+、root、Bash、tar、awk、coreutils（sort/cut/mktemp/sha256sum/stat/sleep），以及 curl 或 wget（下载内核用）；install.sh 开头会统一检查依赖，缺什么一次列明。建议另装 util-linux 的 flock 做并发锁（缺失只警告、不阻断，但不要同时运行两个 install.sh）。磁盘请至少预留 200MB 可用空间（部署包几 MB + 内核发行包约 30MB + 解压出的内核 + 临时文件，小盘 NAT 机尤其注意）。下载内核时默认并发测速 GitHub 直连与 gh-proxy.com、ghfast.top、gh-proxy.org 三个加速源（Range 下载前 512KB 且单源上限 512KB，忽略 Range 的源不会全量下载；任一源速度超过 1MB/s 即提前选源，总等待约 6 秒），选最快源下载并显示进度；完整下载有 600 秒总超时和 64MB 大小上限，换源时复用同一临时文件断点续传，失败或 SHA256 校验不一致自动换下一个源；无论走哪个源都按固定 SHA256 校验（发行包与内核二进制双重校验）。只有 wget 时不测速，按加速源优先、直连最后的顺序尝试，同样带超时、重试和断点续传。也可指定加速前缀优先尝试：`GH_PROXY_PREFIX=https://gh-proxy.com/ bash install.sh`（只接受 https:// 前缀；指定源失败会自动回退默认多源）。发行版过旧、Alpine/OpenRC、容器内无 systemd 环境不属于支持范围。带 systemd 的 LXC/OpenVZ 等容器可安装：检测到容器时服务文件自动去掉需要 mount namespace 的 ProtectSystem/ProtectHome/PrivateTmp 加固（容器内会报 Failed to set up mount namespacing 导致服务起不来），其余加固保留。
