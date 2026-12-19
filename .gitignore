@@ -6,3 +6,5 @@ release/
 SHA256SUMS
 release.json
 Sing-box/
+__pycache__/
+*.pyc

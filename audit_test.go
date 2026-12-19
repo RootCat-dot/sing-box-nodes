@@ -35,7 +35,7 @@ func TestInvalidUUIDIsRejectedBeforeConfigChanges(t *testing.T) {
 		}
 	}
 }
-func TestRollbackRestoresExactFilesAndStoppedService(t *testing.T) {
+func TestRollbackRestoresExactFilesAndServiceState(t *testing.T) {
 	service := newServiceFixture(t)
 	m := &Manager{dir: t.TempDir(), core: "core-fixture", listen: "127.0.0.1"}
 	state := State{Schema: 1, Nodes: []Node{sample(t, "ss2022", "", 25000)}}
@@ -50,21 +50,29 @@ func TestRollbackRestoresExactFilesAndStoppedService(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeTestFile(t, filepath.Join(m.dir, "config.json"), append(config, []byte("\n\n ")...))
-	check := preserveFixtureFiles(t, []string{filepath.Join(m.dir, "state.json"), filepath.Join(m.dir, "config.json"), filepath.Join(m.dir, "links.txt")})
+	check := preserveFixtureFiles(t, []string{filepath.Join(m.dir, "state.json"), filepath.Join(m.dir, "state.json.bak"), filepath.Join(m.dir, "config.json"), filepath.Join(m.dir, "links.txt")})
+	service.active = true
+	service.enabled = true
+	restarts := 0
 	m.run = func(name string, args ...string) ([]byte, error) {
 		if name == "systemctl" && args[0] == "restart" {
-			service.active = true
-			return nil, errors.New("startup failed after partially starting")
+			restarts++
+			if restarts == 1 {
+				return []byte("simulated startup output"), errors.New("startup failed")
+			}
 		}
 		return service.run(name, args...)
 	}
 	state.Nodes = append(state.Nodes, sample(t, "vless", defaultSNI, 24443))
-	if err = m.apply(state); err == nil {
-		t.Fatal("failed activation accepted")
+	if err = m.apply(state); err == nil || !strings.Contains(err.Error(), "simulated startup output") {
+		t.Fatal("failed activation not reported with output tail", err)
 	}
 	check()
-	if service.active || service.enabled {
-		t.Fatal("rollback started or enabled a previously stopped service")
+	if !service.active || !service.enabled {
+		t.Fatal("rollback did not restore previously running/enabled service")
+	}
+	if _, err = os.Lstat(filepath.Join(m.dir, ".pending.json")); !os.IsNotExist(err) {
+		t.Fatal("pending record left after rollback")
 	}
 }
 func freshFixture(t *testing.T) (uninstallPaths, *Manager, string) {

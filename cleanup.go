@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -237,6 +238,17 @@ func deploymentDirectory(root string) ([]uninstallFile, []string, error) {
 	}
 	hash := sha256.Sum256(data)
 	wanted["SHA256SUMS"] = hex.EncodeToString(hash[:])
+	// 内核由 install.sh 安装时下载进部署目录，不在包内摘要清单里。
+	// 部署目录已由摘要清单+release.json 识别，内核文件（可能是
+	// 旧版残留）按实际摘要参与清理，不因版本不同阻断附加清理。
+	for arch := range coreBinarySHA256 {
+		name := "bin/linux-" + arch + "/sing-box"
+		if wanted[name] == "" {
+			if digest, e := digestFile(filepath.Join(root, filepath.FromSlash(name))); e == nil {
+				wanted[name] = digest
+			}
+		}
+	}
 	files, dirs, err := checkedTree(root, wanted)
 	if err != nil {
 		return nil, nil, err
@@ -307,8 +319,16 @@ func (u *uninstaller) additionalCleanup() ([]uninstallFile, []string, error) {
 			return nil, nil, err
 		}
 		if item != nil {
-			if item.Info.Size() != 0 {
-				return nil, nil, errors.New("管理锁文件内容异常")
+			// 锁文件内容为空或持有者 PID（一行数字）。
+			data, e := os.ReadFile(item.Path)
+			if e != nil {
+				return nil, nil, e
+			}
+			content := strings.TrimSpace(string(data))
+			if content != "" {
+				if _, e := strconv.Atoi(content); e != nil {
+					return nil, nil, errors.New("管理锁文件内容异常")
+				}
 			}
 			files = append(files, *item)
 		}

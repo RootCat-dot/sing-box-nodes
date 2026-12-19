@@ -1,0 +1,10 @@
+# Scripts run on Linux and files are packaged into the release tarball;
+# never let a Windows checkout turn them into CRLF.
+* text=auto eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+*.go text eol=lf
+*.yml text eol=lf
+*.md text eol=lf
+*.txt text eol=lf
+*.tar.gz binary

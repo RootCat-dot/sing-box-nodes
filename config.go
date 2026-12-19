@@ -15,8 +15,18 @@ import (
 	"strings"
 )
 
-const version = "1.0.7"
+const version = "1.0.9"
 const coreVersion = "1.14.4"
+
+// coreBinarySHA256 是官方 sing-box 1.14.4 Linux 发行包内 sing-box
+// 二进制的 SHA256（发行包本身的摘要见 build.py 的 ASSETS 与
+// install.sh）。内核不再随部署包提供，安装时下载；Go 层用此摘要
+// 复核已下载内核，直接运行 nodes install 也无法换入其他二进制。
+var coreBinarySHA256 = map[string]string{
+	"amd64": "1264361b5f8868c8768f7555d3e77e20118bf503c41ac08bb290a0d99056aa3a",
+	"arm64": "d953af885f11d6b547c21a3c0ffe70796963afc802fab959d548311002b4908a",
+}
+
 const defaultSNI = "www.amd.com"
 const defaultPort = 443
 const ssMethod = "2022-blake3-aes-128-gcm"
