@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 )
 
 type fileSnapshot struct {
@@ -51,7 +52,11 @@ func restoreFiles(previous []fileSnapshot) error {
 		if item.exists {
 			failures = append(failures, atomicWrite(item.path, item.data, item.mode))
 		} else if err == nil {
-			failures = append(failures, os.Remove(item.path))
+			if e := os.Remove(item.path); e != nil {
+				failures = append(failures, friendlyError(e))
+			} else {
+				failures = append(failures, syncDir(filepath.Dir(item.path)))
+			}
 		}
 	}
 	return errors.Join(failures...)

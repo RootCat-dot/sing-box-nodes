@@ -124,7 +124,11 @@ func TestUninstallRemovesManagedFilesWithoutCreatingBackup(t *testing.T) {
 		t.Fatal("service still active")
 	}
 }
-func TestUninstallPreflightRejectsForeignOrChangedTargets(t *testing.T) {
+
+// 尽力清理：单项校验失败（文件被改、目录多文件、挂载读取失败、
+// drop-in、符号链接）不再整单取消，仍识别为本工具安装并生成
+// 清理计划，问题记入 Warnings 汇总。
+func TestUninstallPreflightSalvagesRecognizableInstallation(t *testing.T) {
 	cases := map[string]func(*testing.T, *uninstallFixture){
 		"foreign launcher": func(t *testing.T, f *uninstallFixture) { os.WriteFile(f.u.paths.Launcher, []byte("foreign"), 0600) },
 		"foreign unit":     func(t *testing.T, f *uninstallFixture) { os.WriteFile(f.u.paths.Unit, []byte("foreign"), 0600) },
@@ -136,9 +140,6 @@ func TestUninstallPreflightRejectsForeignOrChangedTargets(t *testing.T) {
 		},
 		"mount": func(t *testing.T, f *uninstallFixture) {
 			f.u.mounts = func() ([]string, error) { return []string{f.u.paths.Data}, nil }
-		},
-		"nested mount": func(t *testing.T, f *uninstallFixture) {
-			f.u.mounts = func() ([]string, error) { return []string{filepath.Join(f.u.paths.App, "sing-box")}, nil }
 		},
 		"mount read failure": func(t *testing.T, f *uninstallFixture) {
 			f.u.mounts = func() ([]string, error) { return nil, errors.New("unavailable") }
@@ -156,48 +157,72 @@ func TestUninstallPreflightRejectsForeignOrChangedTargets(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newUninstallFixture(t)
 			change(t, f)
-			if _, err := f.u.inspect(); err == nil {
-				t.Fatal("unsafe preflight accepted")
+			plan, err := f.u.inspect()
+			if err != nil {
+				t.Fatal("recognizable installation rejected", err)
 			}
-			f.assertNoMutation(t)
+			if len(plan.Warnings) == 0 {
+				t.Fatal("expected salvage warning")
+			}
+			if len(plan.Files) == 0 {
+				t.Fatal("empty cleanup plan")
+			}
 		})
 	}
 }
-func TestUninstallFailureKeepsInstallation(t *testing.T) {
-	for _, failure := range []string{"stop", "disable", "changed after check", "extra after check"} {
+
+// 三处身份标记全不命中时拒绝卸载，不误删他人文件。
+func TestUninstallRejectsUnrecognizableInstallation(t *testing.T) {
+	f := newUninstallFixture(t)
+	os.WriteFile(f.u.paths.Launcher, []byte("foreign"), 0600)
+	os.WriteFile(f.u.paths.Unit, []byte("foreign"), 0600)
+	os.WriteFile(filepath.Join(f.u.paths.App, ".managed"), []byte("9.9.9\n"), 0600)
+	if _, err := f.u.inspect(); err == nil {
+		t.Fatal("unrecognizable installation accepted")
+	}
+	f.assertNoMutation(t)
+}
+
+// 取消自启/刷新失败不阻断清理；stop 失败且进程仍在运行则
+// 如实报告未完成、保留文件、给 kill 指引，不报 UNINSTALLED。
+func TestUninstallServiceFailureStillCleans(t *testing.T) {
+	for _, failure := range []string{"disable", "daemon-reload"} {
 		t.Run(failure, func(t *testing.T) {
 			f := newUninstallFixture(t)
-			plan, err := f.u.inspect()
-			if err != nil {
-				t.Fatal(err)
+			f.fail = failure
+			removed, err := testConsole("y\n").uninstall(f.u)
+			if err != nil || !removed {
+				t.Fatal("service failure blocked uninstall", removed, err)
 			}
-			switch failure {
-			case "extra after check":
-				os.WriteFile(filepath.Join(f.u.paths.Data, "foreign"), []byte("new"), 0600)
-			case "changed after check":
-				os.WriteFile(filepath.Join(f.u.paths.Data, "links.txt"), []byte("changed"), 0600)
-			default:
-				f.fail = failure
-			}
-			if err = f.u.remove(plan); err == nil {
-				t.Fatal("expected failure")
-			}
-			for _, file := range plan.Files {
-				if _, e := os.Lstat(file.Path); e != nil {
-					t.Fatal("file deleted on failure", file.Path, e)
-				}
-			}
-			if !f.active {
-				t.Fatal("existing active service not restored")
-			}
-			if failure == "extra after check" || failure == "changed after check" {
-				for _, cmd := range f.commands {
-					if strings.HasPrefix(cmd, "stop ") {
-						t.Fatal("service stopped before validation")
-					}
+			for _, file := range []string{f.u.paths.App, f.u.paths.Data, f.u.paths.Unit, f.u.paths.Launcher, f.u.paths.Lock} {
+				if _, e := os.Lstat(file); !os.IsNotExist(e) {
+					t.Fatal("leftover", file, e)
 				}
 			}
 		})
+	}
+}
+
+// 检查后文件被改/新增：被改文件跳过不删，其余照清，sb 不残留。
+func TestUninstallChangedAfterCheckSkipsOnlyThatFile(t *testing.T) {
+	f := newUninstallFixture(t)
+	plan, err := f.u.inspect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := filepath.Join(f.u.paths.Data, "links.txt")
+	os.WriteFile(changed, []byte("changed"), 0600)
+	os.WriteFile(filepath.Join(f.u.paths.Data, "foreign"), []byte("new"), 0600)
+	if err = f.u.remove(plan); err == nil {
+		t.Fatal("expected summary warning")
+	}
+	if _, e := os.Lstat(changed); e != nil {
+		t.Fatal("changed file was deleted", e)
+	}
+	for _, file := range []string{f.u.paths.App, f.u.paths.Unit, f.u.paths.Launcher} {
+		if _, e := os.Lstat(file); !os.IsNotExist(e) {
+			t.Fatal("leftover", file, e)
+		}
 	}
 }
 func TestMountInfoParsing(t *testing.T) {
@@ -226,5 +251,33 @@ func TestUninstallResetFailedErrorMustNotBlockRemoval(t *testing.T) {
 	}
 	if f.active || f.enabled {
 		t.Fatal("service resumed after successful uninstall")
+	}
+}
+
+func TestUninstallStopFailureWithRunningProcessReportsIncomplete(t *testing.T) {
+	f := newUninstallFixture(t)
+	f.fail = "stop" // stop 报错且 f.active 保持 true
+	removed, err := testConsole("y\n").uninstall(f.u)
+	if removed || err == nil || !strings.Contains(err.Error(), "仍在运行") || !strings.Contains(err.Error(), "kill") {
+		t.Fatal("running process not reported as incomplete", removed, err)
+	}
+	for _, file := range []string{f.u.paths.App, f.u.paths.Data, f.u.paths.Unit, f.u.paths.Launcher} {
+		if _, e := os.Lstat(file); e != nil {
+			t.Fatal("files deleted while process still running", file)
+		}
+	}
+	// stop 报错但进程已退出（LXC 常见）则继续清理完成。
+	f2 := newUninstallFixture(t)
+	original := f2.u.run
+	f2.u.run = func(name string, args ...string) ([]byte, error) {
+		if args[0] == "stop" {
+			f2.active = false
+			return nil, errors.New("stop reported error but process exited")
+		}
+		return original(name, args...)
+	}
+	removed, err = testConsole("y\n").uninstall(f2.u)
+	if err != nil || !removed {
+		t.Fatal("exited process blocked uninstall", removed, err)
 	}
 }
