@@ -5,16 +5,93 @@ on:
     branches: [main]
   pull_request:
 
+# CI only reads the repo; never give the token write access.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Pinned exactly (matches the release build toolchain); bump
+  # deliberately, not by floating to the newest 1.24.x.
+  GO_VERSION: '1.24.5'
+
 jobs:
   test:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.24'
+          go-version: ${{ env.GO_VERSION }}
+          cache: false # no external dependencies, no go.sum
       - run: go vet ./...
       - run: go test ./...
+
+  lint-and-package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - name: Shell scripts (bash -n + shellcheck)
+        run: |
+          bash -n install.sh uninstall.sh
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq shellcheck
+          fi
+          shellcheck install.sh uninstall.sh
+      - name: Python syntax + source/version/digest sync checks
+        run: |
+          python3 -m py_compile build.py verify.py
+          python3 build.py --check-only
+      - name: Cross-compile linux/amd64 and linux/arm64
+        run: |
+          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o /tmp/nodes-linux-amd64 .
+          GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o /tmp/nodes-linux-arm64 .
+      # Full package build as a smoke test. build.py downloads the two
+      # official sing-box archives once to verify the pinned SHA256
+      # digests (the core itself is not packaged); on a GitHub runner
+      # that is fast and direct, so we do the real build instead of
+      # only checking the file list statically. Building twice and
+      # comparing hashes also guards the reproducible-build property.
+      - name: Build release package twice and smoke-check it
+        run: |
+          python3 build.py --output-dir /tmp/sb-dist-a
+          python3 build.py --output-dir /tmp/sb-dist-b
+          cmp /tmp/sb-dist-a/Sing-box.tar.gz /tmp/sb-dist-b/Sing-box.tar.gz
+          cd /tmp/sb-dist-a
+          sha256sum -c Sing-box.tar.gz.sha256
+          size=$(stat -c%s Sing-box.tar.gz)
+          echo "Package size: $size bytes"
+          # Slim package is ~5MB; fail loudly if the core (or anything
+          # else large) ever sneaks back in.
+          test "$size" -le 16777216
+          tar -tzf Sing-box.tar.gz > /tmp/sb-files.txt
+          for entry in \
+            Sing-box/install.sh \
+            Sing-box/uninstall.sh \
+            Sing-box/release.json \
+            Sing-box/SHA256SUMS \
+            Sing-box/bin/linux-amd64/nodes \
+            Sing-box/bin/linux-arm64/nodes \
+            Sing-box/source/build.py \
+            Sing-box/source/config.go \
+            Sing-box/licenses/sing-box-LICENSE.txt; do
+            grep -qx "$entry" /tmp/sb-files.txt || { echo "Missing from package: $entry"; exit 1; }
+          done
+          mkdir -p /tmp/sb-extract
+          tar -xzf Sing-box.tar.gz -C /tmp/sb-extract
+          cd /tmp/sb-extract/Sing-box
+          sha256sum -c SHA256SUMS
