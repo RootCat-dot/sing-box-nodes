@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -305,6 +306,9 @@ func TestStatusReportChineseMultiline(t *testing.T) {
 }
 
 func TestApplyFixesPermissionDrift(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 无 Unix 权限位，跳过权限漂移断言")
+	}
 	m, _, state := appliedManager(t)
 	os.Chmod(m.dir, 0755)
 	for _, name := range []string{"config.json", "state.json", "links.txt", stateBackupName} {
