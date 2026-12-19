@@ -34,7 +34,7 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-VERSION = "1.0.9"
+VERSION = "2.0.0"
 CORE = "1.14.4"
 # Official release archive digests, verified by install.sh after download.
 ASSETS = {
@@ -56,7 +56,6 @@ SOURCES = [
     "install.go",
     "install_test.go",
     "transaction.go",
-    "upgrade.go",
     "uninstall.go",
     "cleanup.go",
     "status.go",
@@ -66,8 +65,7 @@ SOURCES = [
     "config_test.go",
     "input_test.go",
     "manager_test.go",
-    "audit_test.go",
-    "upgrade_test.go",
+    "core_test.go",
     "uninstall_test.go",
     "cleanup_test.go",
     "status_test.go",
@@ -79,7 +77,6 @@ SOURCES = [
     "uninstall.sh",
     "教程.txt",
     "README.md",
-    "AUDIT.md",
     "LICENSE",
 ]
 # Top-level repo files that must be packaged as source. Anything new
@@ -195,7 +192,7 @@ def check_sync():
         )
 
     # Docs that carry the version in their title line must not drift.
-    for name in ("教程.txt", "AUDIT.md"):
+    for name in ("教程.txt",):
         first = (ROOT / name).read_text(encoding="utf-8").splitlines()[0]
         check(
             VERSION in first,

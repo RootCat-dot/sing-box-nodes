@@ -391,7 +391,7 @@ func (c *console) menu(m *Manager) error {
 	}
 }
 
-// stdinIsTerminal 判断标准输入是否为终端；install/upgrade 后
+// stdinIsTerminal 判断标准输入是否为终端；install 后
 // 非 tty（脚本化部署）直接退出，不落入交互菜单。
 func stdinIsTerminal() bool {
 	info, err := os.Stdin.Stat()
@@ -416,8 +416,8 @@ func run() error {
 		return err
 	}
 	defer unlock()
-	if len(os.Args) == 3 && (os.Args[1] == "install" || os.Args[1] == "upgrade") {
-		if err = install(os.Args[2], os.Args[1] == "upgrade"); err != nil {
+	if len(os.Args) == 3 && os.Args[1] == "install" {
+		if err = install(os.Args[2]); err != nil {
 			return err
 		}
 		if !stdinIsTerminal() {
@@ -433,7 +433,7 @@ func run() error {
 	if _, err = os.Stat(appDir + "/.managed"); err != nil {
 		paths := installedPaths()
 		if residuals := residualPaths([]string{paths.App, paths.Data, paths.Unit, paths.Launcher}); len(residuals) > 0 {
-			return fmt.Errorf("检测到未完成/损坏的安装残留：%s；请运行 nodes uninstall 尽力清理后重新运行 bash install.sh，或直接重新运行 bash install.sh（已知残留会自动清理）", strings.Join(residuals, "、"))
+			return fmt.Errorf("检测到未完成/损坏的安装残留：%s；请运行 nodes uninstall 尽力清理后重新运行 bash install.sh，或直接重新运行 bash install.sh 覆盖修复（节点保留）", strings.Join(residuals, "、"))
 		}
 		return errors.New("请先解压部署包并运行 bash install.sh")
 	}

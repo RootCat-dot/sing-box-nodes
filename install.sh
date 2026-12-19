@@ -4,12 +4,14 @@ if [ "$(id -u)" -ne 0 ]; then
   echo "请使用 root 运行：sudo bash install.sh" >&2
   exit 1
 fi
-operation=install
-if [ "$#" -eq 1 ] && [ "$1" = "--upgrade" ]; then
-  operation=upgrade
-elif [ "$#" -ne 0 ]; then
-  echo "用法：bash install.sh [--upgrade]" >&2
+if [ "$#" -ne 0 ]; then
+  echo "用法：bash install.sh（全新安装或覆盖升级，自动判断）" >&2
   exit 1
+fi
+# 一条命令两种用途：没装过全新安装，装过覆盖升级（更新程序与
+# 内核，节点数据保留），由管理程序自动判断。
+if [ -e /opt/sing-box-nodes/.managed ]; then
+  echo "检测到已有安装，将覆盖升级（节点数据保留）。"
 fi
 # 先查操作系统再查架构，避免 macOS arm64 之类环境过架构关后
 # 在后面报看不懂的错误。
@@ -88,7 +90,7 @@ if command -v flock >/dev/null 2>&1; then
   if (exec 9>>"$lock_file") 2>/dev/null; then
     exec 9>>"$lock_file"
     if ! flock -n 9; then
-      echo "另一个 install.sh 正在运行（安装或升级进行中），请等它结束后再试，不要同时运行两个。" >&2
+      echo "另一个 install.sh 正在运行（安装进行中），请等它结束后再试，不要同时运行两个。" >&2
       exit 1
     fi
     lock_held=1
@@ -108,14 +110,11 @@ if ! sha256sum --quiet -c SHA256SUMS; then
   exit 1
 fi
 
-# sing-box 内核不再随部署包提供（包体积从约 57MB 降到几 MB），
-# 全新安装时从 SagerNet 官方 GitHub Release 下载对应架构发行包，
-# 校验 SHA256 后取出 sing-box 二进制放到包内 bin 目录。
-# 升级时先看现有内核：与固定哈希一致就保留、不下载；缺失或
-# 哈希不符（损坏/被替换/未来换内核版本）则同样下载校验通过的
-# 内核到包内 bin 目录，交由升级程序替换现有内核。
-# 下面的版本与摘要须与 build.py 的 CORE/ASSETS、config.go 的
-# coreBinarySHA256 同步，build.py 构建时会核对。
+# sing-box 内核不随部署包提供（包体积几 MB），安装时从 SagerNet
+# 官方 GitHub Release 下载对应架构发行包，校验 SHA256 后取出
+# sing-box 二进制放到包内 bin 目录。下面的版本与摘要须与
+# build.py 的 CORE/ASSETS、config.go 的 coreBinarySHA256 同步，
+# build.py 构建时会核对。
 core_version="1.14.4"
 case "$arch" in
   amd64)
@@ -128,7 +127,6 @@ case "$arch" in
     ;;
 esac
 core_file="$base_dir/bin/linux-$arch/sing-box"
-installed_core_file="/opt/sing-box-nodes/sing-box"
 archive_file=""
 
 file_hash_matches() {
@@ -137,9 +135,6 @@ file_hash_matches() {
 }
 core_ready() {
   file_hash_matches "$core_file" "$binary_sha256"
-}
-installed_core_ready() {
-  file_hash_matches "$installed_core_file" "$binary_sha256"
 }
 archive_ready() {
   [ -n "$archive_file" ] && [ -f "$archive_file" ] &&
@@ -159,16 +154,7 @@ if [ "$lock_held" -eq 1 ]; then
 fi
 
 need_download=0
-if [ "$operation" = upgrade ] || [ -e /opt/sing-box-nodes/.managed ]; then
-  if installed_core_ready; then
-    echo "现有 sing-box 内核校验通过，升级保留现有内核，不下载。"
-  elif core_ready; then
-    echo "警告：现有内核缺失或与固定 SHA256 不符；部署包内已有校验通过的 sing-box $core_version 内核，将交由升级程序替换现有内核。" >&2
-  else
-    echo "警告：现有内核缺失或与固定 SHA256 不符，将下载 sing-box $core_version 内核到部署包内，供升级程序替换现有内核。" >&2
-    need_download=1
-  fi
-elif core_ready; then
+if core_ready; then
   echo "已下载的 sing-box $core_version 内核校验通过，跳过下载。"
 else
   need_download=1
@@ -447,4 +433,4 @@ if [ "$lock_held" -eq 1 ]; then
   flock -u 9
   exec 9>&-
 fi
-exec "$nodes_file" "$operation" "$base_dir"
+exec "$nodes_file" install "$base_dir"
