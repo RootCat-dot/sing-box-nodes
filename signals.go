@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// errInterrupted 表示 apply/install/upgrade 期间收到 SIGINT/SIGTERM，
+// errInterrupted 表示 apply/install 期间收到 SIGINT/SIGTERM，
 // 调用方应在检查点回滚后返回它；信号处理随后退出进程。
 var errInterrupted = errors.New("操作被中断信号打断")
 

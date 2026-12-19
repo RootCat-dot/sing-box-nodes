@@ -68,12 +68,12 @@ func TestMissingStateCannotReplaceExistingConfig(t *testing.T) {
 	}
 }
 func TestCLIRejectsRemovedOrAmbiguousCommands(t *testing.T) {
-	for _, args := range [][]string{{"uninstall", "--preview"}, {"uninstall", "--yes"}, {"status", "extra"}, {"version", "extra"}, {"install"}, {"upgrade"}, {"unknown"}} {
+	for _, args := range [][]string{{"uninstall", "--preview"}, {"uninstall", "--yes"}, {"status", "extra"}, {"version", "extra"}, {"install"}, {"upgrade", "/root/Sing-box"}, {"unknown"}} {
 		if validArguments(args) {
 			t.Fatal("invalid args accepted", args)
 		}
 	}
-	for _, args := range [][]string{nil, {"status"}, {"version"}, {"links"}, {"uninstall"}, {"install", "/root/Sing-box"}, {"upgrade", "/root/Sing-box"}} {
+	for _, args := range [][]string{nil, {"status"}, {"version"}, {"links"}, {"uninstall"}, {"install", "/root/Sing-box"}} {
 		if !validArguments(args) {
 			t.Fatal("valid args rejected", args)
 		}

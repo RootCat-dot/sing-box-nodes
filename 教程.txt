@@ -1,152 +1,24 @@
-Sing-box 节点工具 1.0.9 · Netcatty 手动部署教程
+Sing-box 节点工具 2.0.0 教程
 
-一、部署包和运行条件
-只需要上传一个文件：Sing-box.tar.gz（几 MB）。
-包内是两种 Linux 架构的管理程序：AMD64、ARM64；sing-box 1.14.4
-官方内核不再内置，全新安装时由 install.sh 从 GitHub 官方
-Release 下载并校验 SHA256，升级时不下载、保留现有内核。
-适用 Debian 11+ / Ubuntu 22.04+，systemd 247+，使用 root 登录。
-服务器需要能联网，并有 curl 或 wget、tar、sha256sum；
-无需安装 Python、Go、Node、Caddy 或 Nginx。
-下载内核时会自动并发测速 GitHub 直连和三个加速源
-（gh-proxy.com、ghfast.top、gh-proxy.org），选最快的下载，
-失败或校验不一致自动换源，不用手动设置。
-想强制指定加速源时，安装命令改成：
-GH_PROXY_PREFIX=https://gh-proxy.com/ bash install.sh
-公网 IP 自动检测和 Reality SNI 检测需要 VPS 能联网。
-包外的教程和 .sha256 文件供本地查看，无需一同上传；入口会校验包内文件。
+一键安装（VPS 上 root 执行一条命令）：
+cd /root && rm -rf Sing-box Sing-box.tar.gz Sing-box.tar.gz.sha256 && curl -fsSL --retry 3 --connect-timeout 10 -o Sing-box.tar.gz https://gh-proxy.com/https://github.com/RootCat-dot/sing-box-nodes/releases/latest/download/Sing-box.tar.gz && curl -fsSL --retry 3 --connect-timeout 10 -o Sing-box.tar.gz.sha256 https://gh-proxy.com/https://github.com/RootCat-dot/sing-box-nodes/releases/latest/download/Sing-box.tar.gz.sha256 && sha256sum -c Sing-box.tar.gz.sha256 && tar --no-same-owner --no-same-permissions -xzf Sing-box.tar.gz && cd Sing-box && bash install.sh
 
-二、用 Netcatty 上传
-1. 在 Netcatty 中直连 VPS，用 root 登录。
-2. 打开 SFTP / 文件管理，进入远程 /root。
-3. 上传 Sing-box.tar.gz；升级时覆盖同名压缩包。
-4. 若电脑开启 TUN，确保 SSH 不经过正在管理的代理节点。
-5. 新部署按第三节；已有 1.0.5–1.0.8 按第四节，可保留节点升级。
+一条命令两种用途：没装过全新安装，装过覆盖升级（程序和内核
+更新，节点数据保留）。更新就是重跑上面一条命令。
 
-三、全新部署
-先确认上传路径为 /root/Sing-box.tar.gz，然后执行完整命令：
-
-cd /root &&
-tar -xzf /root/Sing-box.tar.gz &&
-cd /root/Sing-box &&
-bash install.sh
-
-全新安装会先自动测速选最快源下载并校验官方 sing-box 内核，
-下载过程显示当前源和进度；全部源失败会给出中文提示，
-按提示检查网络或用 GH_PROXY_PREFIX 指定加速前缀重试。
-安装完成会进入管理菜单，显示版本 1.0.9、核心 1.14.4。
-没有节点时服务尚未启动，这是正常的。创建第一个节点后才启动服务并设置自启。
-已经卸载旧版或还原系统的机器，也按本节安装，不带 --upgrade。
-
-四、保留节点升级 / 修复
-支持 1.0.5–1.0.8 升级到 1.0.9，也支持重复运行修复当前 1.0.9。
-先输入 0 退出其他旧管理菜单，然后上传新版包到 /root，执行：
-
-cd /root &&
-tar -xzf /root/Sing-box.tar.gz &&
-cd /root/Sing-box &&
-bash install.sh --upgrade
-
-升级保留节点、端口、SNI、UUID、密钥和分享链接，不需要重新导入客户端。
-升级更新管理程序及安装摘要，保留现有内核，不下载内核。
-服务文件仅在与当前环境不符时更新（如容器内去掉 namespace 加固、
-旧版 LoadCredential 服务文件换新版），此时运行中的服务会重启生效；
-其余情况不重启。已有节点但服务停止或禁用时，会尝试恢复运行及自启。
-默认安装命令也会识别受支持的已有安装并升级。
-如果之前出现“清除服务状态失败，未删除文件”，可直接按本节修复，无需先卸载。
-如升级失败会尝试恢复原管理程序和服务状态；无法识别或被其他工具修改的文件不会强行覆盖。
-若你选择卸载后重装，请先用旧版完成卸载，再上传新包，避免混用不同版本部署文件。
-
-五、创建 VLESS Reality
-运行 sb，选择 1。
-输入名称、VPS 公网 IP 或指向该 VPS 的域名。
-输入端口：回车默认 443，也可手动输入其他端口；占用时会提示重填。
-输入 SNI：回车默认 www.amd.com。
-程序检查目标的 TLS 1.3 可达性；失败时回车重填 SNI，y 仍使用，0 返回。
-UUID、Reality 密钥和 Short ID 自动生成，配置通过内核检查后启动服务。
-复制输出的 vless:// 链接，放行该端口 TCP。
-
-六、创建 SS2022
-运行 sb，选择 2。
-输入名称、VPS 连接地址和端口，回车默认 443，可手动指定其他端口。
-固定使用 2022-blake3-aes-128-gcm，不再选择加密方式；随机密钥自动生成。
-复制输出的 ss:// 链接，放行该端口的 TCP 与 UDP。
-VLESS 和 SS2022 可以同时创建，但必须使用不同监听端口。
-创建时名称输入 q 返回菜单（名称可以是 0），地址、端口、SNI 输入 0 返回，不保存未完成的节点。
-
-七、客户端使用
-本工具输出节点链接，不提供 HTTP 订阅地址。
-将链接粘贴到我们的 Windows Mihomo 配置生成器，导出 Mihomo.yaml。
-在 FlClash / Clash Verge 导入 YAML 并启用。国内直连等分流由客户端 YAML 提供。
-链接也保存在 /etc/sing-box-nodes/links.txt，仅 root 可读。
-
-八、日常菜单与状态
-打开管理：sb
-查看全部链接：sb links
-查看服务状态：sb status
-查看工具版本：sb version
-
+使用：运行 sb 打开菜单
 1 创建 VLESS Reality
 2 创建 SS2022
-3 查看节点链接
-4 删除节点（选择序号，y 确认；0 返回或回车取消）
-5 服务状态
+3 查看节点链接（sb links）
+4 删除节点
+5 服务状态（sb status）
 6 查看日志
 7 重启节点服务
 8 启动/停止服务
 9 卸载
-0 退出，节点继续运行
+0 退出
 
-绿色 RUNNING：本机节点服务正在运行。
-红色 STOPPED：有节点，但服务已停止。
-红色 ERROR：状态文件、服务运行或查询存在异常。
-黄色 NO NODES：尚未创建节点。
-黄色 WAIT：服务正在启动、停止或重载。
-状态检查显示运行状态、开机自启、节点数量与端口、进程 PID，
-说明本机进程情况，不代替客户端连接和防火墙检查。
-手动停止服务后创建/删除节点不会擅自拉起服务，用菜单 8 恢复。
-新增、删除、重启会短暂断开本工具的已有连接；退出菜单不会停止节点。
-删除最后一个节点后，服务停止并取消自启。
+卸载：菜单选 9，或 sb uninstall，全部删除不保留备份。
 
-九、卸载
-退出其他管理会话，运行 sb 选择 9，或直接执行：
-
-sb uninstall
-
-输入 y / Y 并回车确认，n、回车、其他输入或输入中断均取消。
-确认后停止并禁用本服务，删除全部节点、密钥、配置、管理程序、服务文件和 sb 命令。
-不自动备份，同时清理已确认归属的以下路径：
-/root/Sing-box/（包括独立卸载脚本）
-/root/Sing-box.tar.gz
-/root/Sing-box.tar.gz.sha256（如有）
-/root/Sing-box-教程.txt（如有）
-
-如果 sb 入口不可用，可从完整的新版部署包调用：
-bash /root/Sing-box/uninstall.sh
-新版独立卸载脚本也可处理 1.0.5–1.0.8 的完整安装。
-卸载成功显示绿色 UNINSTALLED。若提示符还显示已删除的 ~/Sing-box，执行：
-cd /root
-之后重新安装需重新上传部署包，并重新创建节点。
-
-卸载为尽力清理：停止服务、取消自启或单步删除失败只记录警告并继续，
-结束时汇总；sb 命令和核心目录清掉即显示 UNINSTALLED 并附警告，
-有残留会明确列出。检查后被替换的文件跳过不删，未识别文件原样保留；
-完全无法识别为本工具安装时拒绝卸载，避免误删他人文件。
-其他服务、网站、SSH、防火墙和系统共享历史日志不清除。
-自行改名或移动的部署副本不会全盘搜索删除。
-
-十、常见问题
-找不到压缩包：ls -lh /root/Sing-box.tar.gz，确认上传到远程 /root，而不是 /tmp 或电脑本地。
-内核下载失败：已自动尝试直连和三个加速源；检查 VPS 网络，或用 GH_PROXY_PREFIX=https://gh-proxy.com/ bash install.sh 指定源重试。
-端口被占用：选择其他端口，例如 8443；不要停止现有网站来腾端口。
-节点连接失败：检查连接 IP / 域名、系统防火墙及服务商安全组；VLESS 需要 TCP，SS2022 需要 TCP+UDP。
-已有管理会话：先在其他终端输入 0 退出旧菜单，再执行安装或升级命令。
-状态文件损坏：工具自动从 state.json.bak 备份恢复并提示；备份也不可用时停止操作保护现有节点，不会把损坏文件当成“无节点”覆盖。
-请勿手动删除 /etc/sing-box-nodes/；这里保存节点身份。卸载会使全部旧链接失效。
-
-十一、验证范围
-1.0.6 的升级与卸载已由用户在 VPS 实际验证成功。
-1.0.9 完成 Go 编译和静态检查、自动回归、shellcheck 与 Bash 语法解析、
-真实官方内核配置检查、VLESS Reality 与 SS2022 本机实际转发、
-以及发布包完整性与可复现构建核对（同输入两次构建哈希一致）。
-本版新增修改尚未再次在真实 Linux VPS 运行，检查详情见包内 source/AUDIT.md。
+需要 Debian 11+ / Ubuntu 22.04+、systemd、root、curl。
+内核安装时从官方 Release 多源测速下载并校验 SHA256。

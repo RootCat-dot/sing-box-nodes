@@ -111,8 +111,7 @@ func fixedDirectory(path string, allowed []string) error {
 
 // fixedDirectoryOptional 要求目录内文件集合为 required 加上
 // optional 的子集：额外文件报错指明文件名，缺失文件逐个列出。
-// state.json.bak/.pending.json 是新版才有的可选文件，旧安装
-// 没有也必须能升级/卸载。
+// state.json.bak/.pending.json 是可选文件（无节点操作时可能不存在）。
 func fixedDirectoryOptional(path string, required, optional []string) error {
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -172,68 +171,10 @@ type uninstaller struct {
 
 func realUninstaller() *uninstaller { return &uninstaller{installedPaths(), command, mountPoints} }
 
-func supportedInstallation(value string) bool {
-	return value == "1.0.5" || value == "1.0.6" || value == "1.0.7" || value == "1.0.8" || value == version
-}
-
-// parseVersion 解析 x.y.z 版本号供降级/过旧判断。
-func parseVersion(value string) ([3]int, bool) {
-	var result [3]int
-	parts := strings.Split(value, ".")
-	if len(parts) != 3 {
-		return result, false
-	}
-	for i, part := range parts {
-		n, err := strconv.Atoi(part)
-		if err != nil || n < 0 || strconv.Itoa(n) != part {
-			return result, false
-		}
-		result[i] = n
-	}
-	return result, true
-}
-
-func compareVersions(a, b string) int {
-	va, oka := parseVersion(a)
-	vb, okb := parseVersion(b)
-	if !oka || !okb {
-		return 0
-	}
-	for i := 0; i < 3; i++ {
-		if va[i] != vb[i] {
-			if va[i] < vb[i] {
-				return -1
-			}
-			return 1
-		}
-	}
-	return 0
-}
-
-// installationVersionError 对不支持的已安装版本给出明确说明：
-// 降级写清双方版本，过旧/未知也指明出路。
-func installationVersionError(installed string) error {
-	if _, ok := parseVersion(installed); ok {
-		if compareVersions(installed, version) > 0 {
-			return fmt.Errorf("已安装版本 %s 高于本部署包版本 %s，不支持降级，未修改安装；请使用 %s 或更新版本的部署包", installed, version, installed)
-		}
-		return fmt.Errorf("已安装版本 %s 过旧，本版 %s 不支持直接升级，未修改安装；请先运行 nodes uninstall 卸载后全新安装（节点需重建）", installed, version)
-	}
-	return fmt.Errorf("不是可识别的本工具安装（版本标记为 %q）", installed)
-}
-
+// verifyOwned 严格校验现有安装确属本版且文件未被改动。
+// 旧版安装会在此校验失败，inspect 凭 recognizableInstallation
+// 进入尽力清理（旧版/半残安装卸载靠这条路）。
 func verifyOwnedInstallation(p uninstallPaths) error {
-	return verifyOwned(p, false)
-}
-
-// verifyOwnedForUpgrade 是升级专用校验：内核缺失/损坏、config
-// 缺失/损坏都允许进入升级修复流程（由升级逻辑替换内核、按
-// state 重渲染 config），其余文件仍严格校验。
-func verifyOwnedForUpgrade(p uninstallPaths) error {
-	return verifyOwned(p, true)
-}
-
-func verifyOwned(p uninstallPaths, forUpgrade bool) error {
 	for _, path := range []string{p.App, p.Data, p.Unit, p.Launcher} {
 		if err := plainPath(path, false); err != nil {
 			return err
@@ -248,23 +189,10 @@ func verifyOwned(p uninstallPaths, forUpgrade bool) error {
 			return fmt.Errorf("安装目标不是普通文件：%s", path)
 		}
 	}
-	appRequired := []string{"nodes", ".managed", ".ownership.json"}
-	appOptional := []string{"sing-box"}
-	if !forUpgrade {
-		appRequired = append(appRequired, "sing-box")
-		appOptional = nil
-	}
-	if err := fixedDirectoryOptional(p.App, appRequired, appOptional); err != nil {
+	if err := fixedDirectory(p.App, []string{"nodes", "sing-box", ".managed", ".ownership.json"}); err != nil {
 		return err
 	}
-	dataRequired := []string{"state.json", "links.txt"}
-	dataOptional := []string{stateBackupName, pendingName}
-	if forUpgrade {
-		dataOptional = append(dataOptional, "config.json")
-	} else {
-		dataRequired = append(dataRequired, "config.json")
-	}
-	if err := fixedDirectoryOptional(p.Data, dataRequired, dataOptional); err != nil {
+	if err := fixedDirectoryOptional(p.Data, []string{"config.json", "state.json", "links.txt"}, []string{stateBackupName, pendingName}); err != nil {
 		return err
 	}
 	if err := plainPath(p.Unit+".d", true); err != nil {
@@ -280,8 +208,8 @@ func verifyOwned(p uninstallPaths, forUpgrade bool) error {
 		return err
 	}
 	installed := strings.TrimSpace(string(marker))
-	if !supportedInstallation(installed) {
-		return installationVersionError(installed)
+	if installed != version {
+		return fmt.Errorf("已安装版本 %s 不是本版 %s", installed, version)
 	}
 	metadata, err := os.ReadFile(filepath.Join(p.App, ".ownership.json"))
 	if err != nil {
@@ -299,11 +227,6 @@ func verifyOwned(p uninstallPaths, forUpgrade bool) error {
 		return errors.New("服务文件不属于当前工具，已取消卸载")
 	}
 	for key, path := range ownershipFiles(p) {
-		// 升级时内核缺失/损坏可修复替换，不在此硬拒；其摘要由
-		// 升级逻辑与本版固定值/包内新内核比对决定。
-		if forUpgrade && key == "sing-box" {
-			continue
-		}
 		hash, e := digestFile(path)
 		if e != nil {
 			return e
@@ -325,18 +248,26 @@ func verifyOwned(p uninstallPaths, forUpgrade bool) error {
 	return nil
 }
 
-// recognizableInstallation 判断残留是否确属本工具：.managed 版本标记、
-// sb 启动器内容、unit 内容三者任一命中即可。严格校验失败时凭此
-// 进入尽力清理，避免半残安装永远卸不掉；三者都不命中则拒绝，
-// 不误删他人文件。
+// recognizableInstallation 判断残留是否确属本工具（任意版本）：
+// .managed 与 ownership 版本一致、sb 启动器命中、或 unit 指向本工具路径，
+// 三者任一即可。严格校验失败时凭此进入尽力清理，避免旧版/半残
+// 安装永远卸不掉；三者都不命中则拒绝，不误删他人文件。
 func recognizableInstallation(p uninstallPaths) bool {
-	if marker, err := os.ReadFile(filepath.Join(p.App, ".managed")); err == nil && supportedInstallation(strings.TrimSpace(string(marker))) {
-		return true
+	if marker, err := os.ReadFile(filepath.Join(p.App, ".managed")); err == nil {
+		// 标记与 ownership 版本一致才认（旧版两者同为旧版本号）；
+		// 单独一个伪造标记不算身份。
+		if data, e := os.ReadFile(filepath.Join(p.App, ".ownership.json")); e == nil {
+			var own ownership
+			if json.Unmarshal(data, &own) == nil && own.Version != "" &&
+				own.Version == strings.TrimSpace(string(marker)) {
+				return true
+			}
+		}
 	}
 	if launcher, err := os.ReadFile(p.Launcher); err == nil && string(launcher) == launcherBody {
 		return true
 	}
-	if unit, err := os.ReadFile(p.Unit); err == nil && recognizedServiceUnit(string(unit)) {
+	if unit, err := os.ReadFile(p.Unit); err == nil && strings.Contains(string(unit), appDir+"/sing-box") {
 		return true
 	}
 	return false

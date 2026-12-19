@@ -329,17 +329,6 @@ func TestApplyFixesPermissionDrift(t *testing.T) {
 	}
 }
 
-func TestDowngradeErrorNamesVersions(t *testing.T) {
-	err := installationVersionError("9.9.9")
-	if err == nil || !strings.Contains(err.Error(), "9.9.9") || !strings.Contains(err.Error(), version) || !strings.Contains(err.Error(), "降级") {
-		t.Fatal("downgrade error unclear", err)
-	}
-	err = installationVersionError("1.0.4")
-	if err == nil || !strings.Contains(err.Error(), "1.0.4") || !strings.Contains(err.Error(), version) {
-		t.Fatal("too-old error unclear", err)
-	}
-}
-
 func TestInterruptGuardRollsBackAndExits(t *testing.T) {
 	previousGrace, previousExit := interruptGrace, exitProcess
 	interruptGrace = 30 * time.Millisecond
@@ -381,62 +370,6 @@ func TestInterruptGuardRollsBackAndExits(t *testing.T) {
 	}
 }
 
-func TestCleanupHalfInstall(t *testing.T) {
-	root := t.TempDir()
-	p := uninstallPaths{App: filepath.Join(root, "app"), Data: filepath.Join(root, "data"), Unit: filepath.Join(root, "unit"), Launcher: filepath.Join(root, "sb")}
-	setup := func(withNodes bool) {
-		if err := os.MkdirAll(p.Data, 0700); err != nil {
-			t.Fatal(err)
-		}
-		writeTestFile(t, filepath.Join(p.App, "nodes"), []byte("manager"))
-		writeTestFile(t, filepath.Join(p.App, "sing-box"), []byte("core"))
-		m := &Manager{dir: p.Data}
-		state := State{Schema: 1, Nodes: []Node{}}
-		if withNodes {
-			state.Nodes = append(state.Nodes, sample(t, "ss2022", "", 25000))
-		}
-		if err := m.writeState(state); err != nil {
-			t.Fatal(err)
-		}
-		writeTestFile(t, filepath.Join(p.Data, "config.json"), []byte("{}"))
-		writeTestFile(t, filepath.Join(p.Data, "links.txt"), []byte(""))
-		writeTestFile(t, p.Unit, []byte(serviceUnit))
-		writeTestFile(t, p.Launcher, []byte(launcherBody))
-	}
-	run := func(name string, args ...string) ([]byte, error) { return nil, nil }
-	// 有节点数据：不自动清理。
-	setup(true)
-	cleaned, err := cleanupHalfInstall(p, run)
-	if err != nil || cleaned {
-		t.Fatal("half install with nodes auto-cleaned", cleaned, err)
-	}
-	if _, err = os.Lstat(filepath.Join(p.Data, "state.json")); err != nil {
-		t.Fatal("node state deleted")
-	}
-	// 无节点已知残留：自动清理。
-	os.RemoveAll(p.App)
-	os.RemoveAll(p.Data)
-	os.Remove(p.Unit)
-	os.Remove(p.Launcher)
-	setup(false)
-	cleaned, err = cleanupHalfInstall(p, run)
-	if err != nil || !cleaned {
-		t.Fatal("known half-install residue not cleaned", cleaned, err)
-	}
-	for _, path := range []string{p.App, p.Data, p.Unit, p.Launcher} {
-		if _, err = os.Lstat(path); !os.IsNotExist(err) {
-			t.Fatal("residue remains", path)
-		}
-	}
-	// 未知文件：不自动清理。
-	setup(false)
-	writeTestFile(t, filepath.Join(p.App, "foreign"), []byte("x"))
-	cleaned, err = cleanupHalfInstall(p, run)
-	if err != nil || cleaned {
-		t.Fatal("foreign residue auto-cleaned", cleaned, err)
-	}
-}
-
 func TestFixedDirectoryNamesExtraAndMissing(t *testing.T) {
 	dir := t.TempDir()
 	writeTestFile(t, filepath.Join(dir, "known"), []byte("x"))
@@ -449,5 +382,46 @@ func TestFixedDirectoryNamesExtraAndMissing(t *testing.T) {
 	err = fixedDirectoryOptional(dir, []string{"known", "absent"}, []string{"optional"})
 	if err == nil || !strings.Contains(err.Error(), "absent") {
 		t.Fatal("missing file not named", err)
+	}
+}
+
+// 一条命令两种用途：已有旧版安装时覆盖升级，程序/unit 更新为
+// 本版，节点数据（state/links）原样保留。
+func TestOverwriteInstallPreservesNodes(t *testing.T) {
+	f := newUninstallFixture(t)
+	p := f.u.paths
+	// 旧版现场：旧版本号、旧 unit、带节点的 state。
+	writeTestFile(t, filepath.Join(p.App, ".managed"), []byte("1.0.9\n"))
+	writeTestFile(t, p.Unit, []byte("[Service]\nExecStart=/opt/sing-box-nodes/sing-box run -c /etc/sing-box-nodes/config.json\n"))
+	m := &Manager{dir: p.Data, listen: "127.0.0.1", run: newServiceFixture(t).run}
+	state := State{Schema: 1, Nodes: []Node{sample(t, "ss2022", "", 25000)}}
+	if err := m.writeState(state); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.writeLinks(state); err != nil {
+		t.Fatal(err)
+	}
+	check := preserveFixtureFiles(t, []string{filepath.Join(p.Data, "state.json"), filepath.Join(p.Data, "links.txt")})
+	pkg := t.TempDir()
+	writeTestFile(t, filepath.Join(pkg, "bin", "linux-amd64", "nodes"), []byte("new-manager"))
+	writeTestFile(t, filepath.Join(pkg, "bin", "linux-amd64", "sing-box"), []byte("new-core"))
+	if err := overwriteInstall(p, pkg, "amd64", m); err != nil {
+		t.Fatal(err)
+	}
+	check()
+	marker, _ := os.ReadFile(filepath.Join(p.App, ".managed"))
+	if strings.TrimSpace(string(marker)) != version {
+		t.Fatal("marker not updated", marker)
+	}
+	unit, _ := os.ReadFile(p.Unit)
+	if !recognizedServiceUnit(string(unit)) {
+		t.Fatal("unit not updated to current version")
+	}
+	nodes, _ := os.ReadFile(filepath.Join(p.App, "nodes"))
+	if string(nodes) != "new-manager" {
+		t.Fatal("manager binary not replaced")
+	}
+	if err := verifyOwnedInstallation(p); err != nil {
+		t.Fatal("overwritten installation fails strict verification", err)
 	}
 }

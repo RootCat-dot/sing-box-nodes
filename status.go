@@ -40,9 +40,9 @@ func serviceState(run commandRunner) (string, string, error) {
 	case "masked":
 		return "", "", fmt.Errorf("服务已被屏蔽（masked），无法启动与自启，未修改配置；解除屏蔽请运行 systemctl unmask %s 后重试", unitName)
 	case "static":
-		return "", "", errors.New("服务为 static 状态（unit 缺少 [Install] 配置或已被改动），本工具无法设置自启，未修改配置；请重新运行 bash install.sh 升级修复 unit 后重试")
+		return "", "", errors.New("服务为 static 状态（unit 缺少 [Install] 配置或已被改动），本工具无法设置自启，未修改配置；请重新运行 bash install.sh 重装修复 unit 后重试")
 	case "indirect", "linked", "linked-runtime", "generated", "transient", "alias", "bad":
-		return "", "", fmt.Errorf("服务自启状态异常（%s），未修改配置；请重新运行 bash install.sh 升级修复 unit 后重试", enabled)
+		return "", "", fmt.Errorf("服务自启状态异常（%s），未修改配置；请重新运行 bash install.sh 重装修复 unit 后重试", enabled)
 	default:
 		if enabled == "" {
 			enabled = "未知"
@@ -65,7 +65,7 @@ func validArguments(args []string) bool {
 		return true
 	}
 	if len(args) == 2 {
-		return (args[0] == "install" || args[0] == "upgrade") && args[1] != ""
+		return args[0] == "install" && args[1] != ""
 	}
 	if len(args) != 1 {
 		return false

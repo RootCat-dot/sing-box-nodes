@@ -80,61 +80,6 @@ LogRateLimitBurst=1000
 WantedBy=multi-user.target
 `
 
-// preLimitServiceUnit 是加 StartLimit/LogRateLimit 之前的 unit
-// （1.0.9 早期构建），仅用于识别旧安装：升级时自动重写为新版
-// 并重启，卸载时仍认作本工具文件。
-const preLimitServiceUnit = `[Unit]
-Description=Sing-box independent VLESS Reality and SS2022 nodes
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=simple
-ExecStartPre=/opt/sing-box-nodes/sing-box check -c /etc/sing-box-nodes/config.json
-ExecStart=/opt/sing-box-nodes/sing-box run -c /etc/sing-box-nodes/config.json
-Restart=on-failure
-RestartSec=3
-LimitNOFILE=65536
-CapabilityBoundingSet=CAP_NET_BIND_SERVICE
-NoNewPrivileges=yes
-ProtectSystem=strict
-ProtectHome=yes
-PrivateTmp=yes
-UMask=0077
-
-[Install]
-WantedBy=multi-user.target
-`
-
-// legacyServiceUnit 是 1.0.8 及更早版本的 unit（DynamicUser+
-// LoadCredential），在 Debian 11 上会 226/NAMESPACE 起不来。
-// 仅用于识别旧安装。
-const legacyServiceUnit = `[Unit]
-Description=Sing-box independent VLESS Reality and SS2022 nodes
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=simple
-DynamicUser=yes
-LoadCredential=config.json:/etc/sing-box-nodes/config.json
-ExecStartPre=/opt/sing-box-nodes/sing-box check -c ${CREDENTIALS_DIRECTORY}/config.json
-ExecStart=/opt/sing-box-nodes/sing-box run -c ${CREDENTIALS_DIRECTORY}/config.json
-Restart=on-failure
-RestartSec=3
-LimitNOFILE=65536
-AmbientCapabilities=CAP_NET_BIND_SERVICE
-CapabilityBoundingSet=CAP_NET_BIND_SERVICE
-NoNewPrivileges=yes
-ProtectSystem=strict
-ProtectHome=yes
-PrivateTmp=yes
-UMask=0077
-
-[Install]
-WantedBy=multi-user.target
-`
-
 // namespaceHardening 是需要 mount namespace 的三行加固选项，
 // 容器版 unit 只去掉这三行，其余内容与加固版完全一致。
 const namespaceHardening = "ProtectSystem=strict\nProtectHome=yes\nPrivateTmp=yes\n"
@@ -146,17 +91,10 @@ func serviceUnitFor(container bool) string {
 	return strings.Replace(serviceUnit, namespaceHardening, "", 1)
 }
 
-// recognizedServiceUnit 判断现有 unit 是否为本工具写出的任一版本
-// （新版/加限流前/旧版 LoadCredential，各含加固与容器两种）。
-// 用户按提示手动删掉三行加固选项后，内容正好等于对应容器版，
-// 升级/卸载仍应识别为本工具的安装。
+// recognizedServiceUnit 判断 unit 是否为本版写出的内容（加固版或
+// 容器版）。旧版 unit 不再识别为本版安装，安装时按残留尽力清理。
 func recognizedServiceUnit(unit string) bool {
-	for _, base := range []string{serviceUnit, preLimitServiceUnit, legacyServiceUnit} {
-		if unit == base || unit == strings.Replace(base, namespaceHardening, "", 1) {
-			return true
-		}
-	}
-	return false
+	return unit == serviceUnit || unit == serviceUnitFor(true)
 }
 
 // inContainer 检测当前是否运行在容器内，测试可替换。
@@ -418,9 +356,7 @@ func ownTempName(name string) bool {
 }
 
 // cleanupOwnTemps 清理已知模式的自有临时文件残留（kill -9/断电
-// 时 defer 删除来不及执行）。升级换内核时旧内核暂存为
-// .sing-box.old：若新内核还没就位 sing-box 缺失，先把旧的恢复
-// 回来；两者都在则删暂存。未知文件不动，由调用方报错指明。
+// 时 defer 删除来不及执行）。未知文件不动，由调用方报错指明。
 func cleanupOwnTemps(dir string) error {
 	entries, err := os.ReadDir(dir)
 	if os.IsNotExist(err) {
@@ -1032,7 +968,9 @@ func (m *Manager) restoreApply(snapshot []fileSnapshot, previous State, wasActiv
 	return fmt.Errorf("%w；已恢复此前节点配置", cause)
 }
 
-func install(packageDir string, upgradeOnly bool) error {
+// install 是统一入口（v2.0 起无 --upgrade 分支）：没装过全新
+// 安装，装过覆盖升级（更新程序、内核与 unit，节点数据保留）。
+func install(packageDir string) error {
 	if os.Geteuid() != 0 {
 		return errors.New("请使用 root 运行 bash install.sh")
 	}
@@ -1055,37 +993,13 @@ func install(packageDir string, upgradeOnly bool) error {
 	if err != nil {
 		return err
 	}
+	if err = verifyPackage(packageDir, arch); err != nil {
+		return err
+	}
 	paths := installedPaths()
-	marker := filepath.Join(appDir, ".managed")
-	_, markerErr := os.Lstat(marker)
-	if markerErr == nil {
-		// 升级：包内内核可缺席；包内有不合格内核时也不硬拒，
-		// 由升级逻辑判断保留现有还是指引重新下载。
-		if err = verifyPackageForUpgrade(packageDir, arch); err != nil {
-			return err
-		}
-		return upgradeInstallation(paths, packageDir, arch, realManager())
-	} else if !os.IsNotExist(markerErr) {
-		return friendlyError(markerErr)
-	}
-	if upgradeOnly {
-		if residuals := residualPaths([]string{paths.App, paths.Data, paths.Unit, paths.Launcher}); len(residuals) > 0 {
-			return fmt.Errorf("未发现完整的可升级安装（缺少版本标记），检测到残留：%s；如为上次未完成安装，请运行 nodes uninstall 尽力清理后重新运行 bash install.sh 全新安装", strings.Join(residuals, "、"))
-		}
-		return errors.New("未发现可升级安装；全新部署请运行 bash install.sh")
-	}
-	// 全新安装必须已有 install.sh 下载校验过的内核。
-	if err = verifyPackage(packageDir, arch, true); err != nil {
-		return err
-	}
-	// 半残安装（上次安装中途崩溃）：已知残留且无节点数据时自动
-	// 清理后继续；有节点数据或未知文件时不自动删，给清理指引。
-	cleaned, err := cleanupHalfInstall(paths, command)
-	if err != nil {
-		return err
-	}
-	if cleaned {
-		fmt.Println("已清理上次未完成安装的残留，继续全新安装。")
+	if residuals := residualPaths([]string{paths.App, paths.Data, paths.Unit, paths.Launcher}); len(residuals) > 0 {
+		fmt.Println("检测到已有安装，覆盖升级（节点数据保留）…")
+		return overwriteInstall(paths, packageDir, arch, realManager())
 	}
 	return installFresh(paths, packageDir, arch, realManager())
 }

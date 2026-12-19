@@ -20,6 +20,9 @@ func (f *serviceFixture) run(name string, args ...string) ([]byte, error) {
 	if name != "systemctl" {
 		return nil, nil
 	}
+	if len(args) == 1 && args[0] == "daemon-reload" {
+		return nil, nil
+	}
 	if len(args) < 2 || !strings.Contains(strings.Join(args, " "), unitName) {
 		f.t.Fatal("unexpected unit", args)
 	}
@@ -193,12 +196,6 @@ func TestServiceUnitVariants(t *testing.T) {
 	if !recognizedServiceUnit(hardened) || !recognizedServiceUnit(container) {
 		t.Fatal("both unit variants must be recognized")
 	}
-	// 旧版 LoadCredential unit（加固/容器）须仍可识别，升级才能
-	// 自动重写、卸载才能清理。
-	legacyContainer := strings.Replace(legacyServiceUnit, namespaceHardening, "", 1)
-	if !recognizedServiceUnit(legacyServiceUnit) || !recognizedServiceUnit(legacyContainer) {
-		t.Fatal("legacy unit variants must be recognized")
-	}
 	if recognizedServiceUnit(container + "# tampered\n") {
 		t.Fatal("tampered unit recognized")
 	}
@@ -207,9 +204,8 @@ func TestServiceUnitVariants(t *testing.T) {
 			t.Fatal("unit missing rate limit", line)
 		}
 	}
-	// 加限流前的 unit（加固/容器）须仍可识别，升级才能重写。
-	preLimitContainer := strings.Replace(preLimitServiceUnit, namespaceHardening, "", 1)
-	if !recognizedServiceUnit(preLimitServiceUnit) || !recognizedServiceUnit(preLimitContainer) {
-		t.Fatal("pre-limit unit variants must be recognized")
+	// 旧版 unit 不再识别为本版（安装时按残留清理）。
+	if recognizedServiceUnit(container + "# old\n") {
+		t.Fatal("non-current unit recognized")
 	}
 }
