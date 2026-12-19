@@ -25,10 +25,29 @@ def free_port():
         return sock.getsockname()[1]
 
 
+def check(condition, message):
+    """Explicit check that survives python -O (unlike assert)."""
+    if not condition:
+        raise RuntimeError(message)
+
+
 def stop(proc):
     if proc.poll() is None:
         proc.terminate()
-        proc.wait(timeout=5)
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=5)
+
+
+def run_checked(command, timeout, **kwargs):
+    try:
+        return subprocess.run(command, timeout=timeout, **kwargs)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(
+            f"Command timed out after {timeout}s: {command[0]}"
+        ) from None
 
 
 def wait_port(proc, port):
@@ -88,8 +107,9 @@ def main():
         home = Path(temp)
         env = os.environ.copy()
         env["NODES_QA_DIR"] = str(home)
-        subprocess.run(
+        run_checked(
             [args.go, "test", "-run", "TestExportFixtures", "-count=1", "."],
+            timeout=300,
             cwd=ROOT,
             env=env,
             check=True,
@@ -97,8 +117,9 @@ def main():
             text=True,
         )
         config = home / "server.json"
-        checked = subprocess.run(
+        checked = run_checked(
             [str(args.sing_box), "check", "-c", str(config)],
+            timeout=30,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -114,8 +135,9 @@ def main():
             "PASS: official sing-box accepts combined VLESS Reality + AES-128 SS2022 config."
         )
         reply = json.loads(
-            subprocess.run(
+            run_checked(
                 [str(args.converter)],
+                timeout=30,
                 input=json.dumps(
                     {"source": (home / "links.txt").read_text(encoding="utf-8")}
                 ),
@@ -126,8 +148,11 @@ def main():
                 creationflags=CREATE_NO_WINDOW,
             ).stdout
         )
-        assert not reply.get("error"), reply.get("error")
-        assert [n["kind"] for n in reply["nodes"]] == ["vless", "ss2022"]
+        check(not reply.get("error"), f"Converter error: {reply.get('error')}")
+        check(
+            [n["kind"] for n in reply["nodes"]] == ["vless", "ss2022"],
+            f"Converter node kinds unexpected: {reply['nodes']}",
+        )
         print(
             "PASS: all generated links parse correctly in our released Mihomo configuration generator."
         )
@@ -195,7 +220,11 @@ def main():
                 try:
                     wait_port(client, port)
                     response = request_proxy(port, target.server_address[1])
-                    assert b"SS2022-loopback-forwarding-ok" in response
+                    check(
+                        b"SS2022-loopback-forwarding-ok" in response,
+                        "Forwarded response did not contain the fixture body: "
+                        + repr(response[:200]),
+                    )
                     print(
                         "PASS: "
                         + (
