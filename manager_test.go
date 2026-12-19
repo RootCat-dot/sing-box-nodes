@@ -38,6 +38,7 @@ func (f *serviceFixture) run(name string, args ...string) ([]byte, error) {
 		f.active = true
 	case "stop":
 		f.active = false
+	case "reset-failed":
 	case "enable":
 		f.enabled = true
 	case "disable":
@@ -156,5 +157,59 @@ func TestFreshInstallRejectsExistingPathsWithoutChangingFiles(t *testing.T) {
 	}
 	if err = freshInstallPaths([]string{filepath.Join(root, "absent")}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestServiceUnitVariants(t *testing.T) {
+	hardened := serviceUnitFor(false)
+	if hardened != serviceUnit {
+		t.Fatal("non-container unit must keep full hardening")
+	}
+	for _, line := range []string{"ProtectSystem=strict", "ProtectHome=yes", "PrivateTmp=yes"} {
+		if !strings.Contains(hardened, line+"\n") {
+			t.Fatal("hardened unit missing", line)
+		}
+	}
+	container := serviceUnitFor(true)
+	for _, line := range []string{"ProtectSystem", "ProtectHome", "PrivateTmp"} {
+		if strings.Contains(container, line) {
+			t.Fatal("container unit still has namespace hardening", line)
+		}
+	}
+	for _, line := range []string{"NoNewPrivileges=yes", "CapabilityBoundingSet=CAP_NET_BIND_SERVICE", "ExecStart=/opt/sing-box-nodes/sing-box run -c /etc/sing-box-nodes/config.json"} {
+		if !strings.Contains(container, line) {
+			t.Fatal("container unit lost other hardening", line)
+		}
+	}
+	// Debian 11 systemd 247 上 LoadCredential+ProtectSystem=strict
+	// 会 226/NAMESPACE，新版 unit 两版都不得再出现。
+	for _, unit := range []string{hardened, container} {
+		for _, line := range []string{"LoadCredential", "DynamicUser", "CREDENTIALS_DIRECTORY", "AmbientCapabilities"} {
+			if strings.Contains(unit, line) {
+				t.Fatal("unit still uses credential mechanism broken on Debian 11", line)
+			}
+		}
+	}
+	if !recognizedServiceUnit(hardened) || !recognizedServiceUnit(container) {
+		t.Fatal("both unit variants must be recognized")
+	}
+	// 旧版 LoadCredential unit（加固/容器）须仍可识别，升级才能
+	// 自动重写、卸载才能清理。
+	legacyContainer := strings.Replace(legacyServiceUnit, namespaceHardening, "", 1)
+	if !recognizedServiceUnit(legacyServiceUnit) || !recognizedServiceUnit(legacyContainer) {
+		t.Fatal("legacy unit variants must be recognized")
+	}
+	if recognizedServiceUnit(container + "# tampered\n") {
+		t.Fatal("tampered unit recognized")
+	}
+	for _, line := range []string{"StartLimitIntervalSec=60", "StartLimitBurst=5", "LogRateLimitIntervalSec=30", "LogRateLimitBurst=1000"} {
+		if !strings.Contains(hardened, line+"\n") || !strings.Contains(container, line+"\n") {
+			t.Fatal("unit missing rate limit", line)
+		}
+	}
+	// 加限流前的 unit（加固/容器）须仍可识别，升级才能重写。
+	preLimitContainer := strings.Replace(preLimitServiceUnit, namespaceHardening, "", 1)
+	if !recognizedServiceUnit(preLimitServiceUnit) || !recognizedServiceUnit(preLimitContainer) {
+		t.Fatal("pre-limit unit variants must be recognized")
 	}
 }

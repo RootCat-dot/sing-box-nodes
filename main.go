@@ -35,10 +35,18 @@ type console struct{ reader *bufio.Reader }
 func (c *console) ask(label string) (string, error) {
 	fmt.Print(label)
 	value, err := c.reader.ReadString('\n')
+	if len(value) > 4096 {
+		return "", errors.New("输入过长，已取消")
+	}
+	trimmed := strings.TrimSpace(value)
 	if err != nil {
+		// 末行无换行（管道输入）时保留已读内容，下一次读取再报 EOF。
+		if errors.Is(err, io.EOF) && trimmed != "" {
+			return trimmed, nil
+		}
 		return "", err
 	}
-	return strings.TrimSpace(value), nil
+	return trimmed, nil
 }
 func (c *console) host(previous string) (string, error) {
 	for {
@@ -65,6 +73,16 @@ func (c *console) host(previous string) (string, error) {
 		}
 		value = strings.Trim(strings.TrimSuffix(value, "."), "[]")
 		if validHost(value) {
+			if ip := net.ParseIP(value); ip != nil && !isPublicIP(ip) {
+				fmt.Printf("警告：%s 是回环/内网地址，写进链接后公网客户端将无法连接（仅局域网内使用时才应填写）。\n", value)
+				answer, err := c.field("确认仍使用此地址？输入 y 确认，回车重填，0 返回: ")
+				if err != nil {
+					return "", err
+				}
+				if !strings.EqualFold(answer, "y") {
+					continue
+				}
+			}
 			return value, nil
 		}
 		fmt.Println("请填写 IP 或域名，不要填写网址、账号或路径。")
@@ -129,7 +147,7 @@ func (c *console) create(m *Manager, protocol string) error {
 	if len(s.Nodes) >= 128 {
 		return errors.New("最多 128 个节点")
 	}
-	fmt.Println("创建节点（0 返回）")
+	fmt.Println("创建节点（名称处 q 返回，其余 0 返回）")
 	baseName := "VLESS Reality"
 	if protocol == "ss2022" {
 		baseName = "SS2022"
@@ -146,9 +164,16 @@ func (c *console) create(m *Manager, protocol string) error {
 		name = fmt.Sprintf("%s %d", baseName, suffix)
 	}
 	for {
-		value, e := c.field("节点名称 [" + name + "]: ")
+		value, e := c.ask("节点名称 [" + name + "]（q 返回）: ")
 		if e != nil {
 			return e
+		}
+		if strings.EqualFold(value, "q") {
+			return errBack
+		}
+		if value == "0" {
+			fmt.Println("名称不能为「0」（0 在本工具中表示返回）；直接回车使用默认名称，或输入其他名称，输入 q 返回。")
+			continue
 		}
 		if value == "" {
 			value = name
@@ -227,16 +252,22 @@ func (c *console) remove(m *Manager) error {
 	for i, n := range s.Nodes {
 		fmt.Printf("%d. %s · %s · %d\n", i+1, n.Name, n.Protocol, n.Port)
 	}
-	value, err := c.field("删除哪个节点？输入序号，0 返回，回车取消: ")
-	if err != nil {
-		return err
-	}
-	if value == "" {
-		return nil
-	}
-	index, err := strconv.Atoi(value)
-	if err != nil || index < 1 || index > len(s.Nodes) {
-		return errors.New("节点序号无效")
+	index := 0
+	for {
+		value, err := c.field("删除哪个节点？输入序号，0 返回，回车取消: ")
+		if err != nil {
+			return err
+		}
+		if value == "" {
+			return nil
+		}
+		parsed, parseErr := strconv.Atoi(value)
+		if parseErr != nil || parsed < 1 || parsed > len(s.Nodes) {
+			fmt.Printf("节点序号无效，请输入 1–%d 的序号。\n", len(s.Nodes))
+			continue
+		}
+		index = parsed
+		break
 	}
 	answer, err := c.ask("确认删除「" + s.Nodes[index-1].Name + "」？输入 y: ")
 	if err != nil {
@@ -252,9 +283,42 @@ func (c *console) remove(m *Manager) error {
 	fmt.Println("节点已删除，对应凭据不再有效。")
 	return nil
 }
+
+// serviceControl 是菜单 8：启动（含开机自启）与停止（含取消
+// 自启）分开操作，与重启（菜单 7，不改自启）区分。
+func (c *console) serviceControl(m *Manager) error {
+	s, err := m.load()
+	if err != nil {
+		return err
+	}
+	if len(s.Nodes) == 0 {
+		fmt.Println("没有节点，无需启动或停止服务。")
+		return nil
+	}
+	m.printStatus()
+	value, err := c.field("1 启动服务（含开机自启） 2 停止服务（含取消自启） 0 返回: ")
+	if err != nil {
+		return err
+	}
+	switch value {
+	case "1":
+		if err = m.startService(s); err != nil {
+			return err
+		}
+		fmt.Println("已启动，并已设置开机自启。")
+	case "2":
+		if err = m.stopService(); err != nil {
+			return err
+		}
+		fmt.Println("已停止，并已取消开机自启。再次创建/删除节点不会擅自恢复。")
+	default:
+		fmt.Println("请选择 1 或 2。")
+	}
+	return nil
+}
 func (c *console) menu(m *Manager) error {
 	for {
-		fmt.Println("\nSing-box 节点工具 " + version + " · 核心 " + coreVersion + "\n1. 创建 VLESS Reality\n2. 创建 SS2022\n3. 查看节点链接\n4. 删除节点\n5. 服务状态\n7. 重启节点服务\n9. 卸载\n0. 退出")
+		fmt.Println("\nSing-box 节点工具 " + version + " · 核心 " + coreVersion + "\n1. 创建 VLESS Reality\n2. 创建 SS2022\n3. 查看节点链接\n4. 删除节点\n5. 服务状态\n6. 查看日志\n7. 重启节点服务\n8. 启动/停止服务\n9. 卸载\n0. 退出")
 		value, err := c.ask("请选择: ")
 		if errors.Is(err, io.EOF) {
 			return nil
@@ -275,6 +339,13 @@ func (c *console) menu(m *Manager) error {
 			err = c.remove(m)
 		case "5":
 			m.printStatus()
+		case "6":
+			var logs string
+			logs, err = m.logs()
+			fmt.Print(logs)
+			if err == nil && !strings.HasSuffix(logs, "\n") {
+				fmt.Println()
+			}
 		case "7":
 			s, e := m.load()
 			if e != nil {
@@ -282,11 +353,23 @@ func (c *console) menu(m *Manager) error {
 			} else if len(s.Nodes) == 0 {
 				fmt.Println("没有节点，无需启动服务。")
 			} else {
-				err = m.apply(s)
-				if err == nil {
-					fmt.Println("已重启。")
+				activeState, _, stateErr := serviceState(m.run)
+				if stateErr != nil {
+					err = stateErr
+				} else if err = m.apply(s); err == nil {
+					// apply 尊重手动停用（inactive 时不重启）；菜单
+					// 重启是显式意图，此时再真正重启。原本运行/
+					// 失败时 apply 已重启，不重复。
+					if activeState == "inactive" {
+						err = m.restartService(s)
+					}
+					if err == nil {
+						fmt.Println("已重启。")
+					}
 				}
 			}
+		case "8":
+			err = c.serviceControl(m)
 		case "9":
 			var removed bool
 			removed, err = c.uninstall(realUninstaller())
@@ -307,6 +390,14 @@ func (c *console) menu(m *Manager) error {
 		}
 	}
 }
+
+// stdinIsTerminal 判断标准输入是否为终端；install/upgrade 后
+// 非 tty（脚本化部署）直接退出，不落入交互菜单。
+func stdinIsTerminal() bool {
+	info, err := os.Stdin.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
+}
+
 func run() error {
 	if len(os.Args) == 2 && os.Args[1] == "version" {
 		fmt.Println("Sing-box Nodes " + version + " / sing-box " + coreVersion)
@@ -316,6 +407,7 @@ func run() error {
 		return errors.New("请在 Linux VPS 上以 root 运行")
 	}
 	ignoreDisconnect()
+	installInterruptHandler()
 	if !validArguments(os.Args[1:]) {
 		return errors.New("用法：sb [links|status|version|uninstall]")
 	}
@@ -328,8 +420,21 @@ func run() error {
 		if err = install(os.Args[2], os.Args[1] == "upgrade"); err != nil {
 			return err
 		}
+		if !stdinIsTerminal() {
+			return nil
+		}
+	}
+	// 卸载不被 .managed 门槛挡：半残安装（标记缺失但残留可识别）
+	// 也能进尽力清理；不可识别时 inspect 内部会拒绝。
+	if len(os.Args) == 2 && os.Args[1] == "uninstall" {
+		_, err := (&console{reader: bufio.NewReader(os.Stdin)}).uninstall(realUninstaller())
+		return err
 	}
 	if _, err = os.Stat(appDir + "/.managed"); err != nil {
+		paths := installedPaths()
+		if residuals := residualPaths([]string{paths.App, paths.Data, paths.Unit, paths.Launcher}); len(residuals) > 0 {
+			return fmt.Errorf("检测到未完成/损坏的安装残留：%s；请运行 nodes uninstall 尽力清理后重新运行 bash install.sh，或直接重新运行 bash install.sh（已知残留会自动清理）", strings.Join(residuals, "、"))
+		}
 		return errors.New("请先解压部署包并运行 bash install.sh")
 	}
 	m := realManager()
@@ -337,12 +442,9 @@ func run() error {
 		switch os.Args[1] {
 		case "links":
 			return list(m)
-		case "uninstall":
-			_, err := (&console{reader: bufio.NewReader(os.Stdin)}).uninstall(realUninstaller())
-			return err
 		case "status":
 			if !m.printStatus() {
-				return errors.New("节点服务异常")
+				return errors.New("节点服务未处于正常运行状态")
 			}
 			return nil
 		default:

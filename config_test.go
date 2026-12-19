@@ -65,7 +65,7 @@ func TestSS2022CreationNeedsNoCipherSelection(t *testing.T) {
 	}
 	port := listener.Addr().(*net.TCPAddr).Port
 	listener.Close()
-	c := &console{reader: bufio.NewReader(strings.NewReader("Test SS\n127.0.0.1\n" + strconv.Itoa(port) + "\n"))}
+	c := &console{reader: bufio.NewReader(strings.NewReader("Test SS\n127.0.0.1\ny\n" + strconv.Itoa(port) + "\n"))}
 	if err := c.create(m, "ss2022"); err != nil {
 		t.Fatal("unexpected extra prompt or create failure", err)
 	}
