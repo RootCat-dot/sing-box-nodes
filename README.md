@@ -1,4 +1,4 @@
-# sing-box-nodes — Sing-box 节点工具 v2.0.0
+# sing-box-nodes — Sing-box 节点工具 v2.1.0
 
 非官方工具，与 SagerNet/sing-box 官方无关。SSH 菜单创建 VLESS Reality + Vision 或 SS2022 节点，最多 128 个，共用一个独立 sing-box 进程。没有网页面板、订阅、配额或自动更新。
 
@@ -27,6 +27,8 @@ cd /root && rm -rf Sing-box Sing-box.tar.gz Sing-box.tar.gz.sha256 && curl -fsSL
 7. 重启节点服务
 8. 启动/停止服务
 9. 卸载
+10. 查询 BBR（显示当前拥塞控制算法与默认队列）
+11. 开启 BBR（写入 /etc/sysctl.conf 并生效）
 0. 退出
 
 ## 卸载

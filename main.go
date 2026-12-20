@@ -318,7 +318,7 @@ func (c *console) serviceControl(m *Manager) error {
 }
 func (c *console) menu(m *Manager) error {
 	for {
-		fmt.Println("\nSing-box 节点工具 " + version + " · 核心 " + coreVersion + "\n1. 创建 VLESS Reality\n2. 创建 SS2022\n3. 查看节点链接\n4. 删除节点\n5. 服务状态\n6. 查看日志\n7. 重启节点服务\n8. 启动/停止服务\n9. 卸载\n0. 退出")
+		fmt.Println("\nSing-box 节点工具 " + version + " · 核心 " + coreVersion + "\n1. 创建 VLESS Reality\n2. 创建 SS2022\n3. 查看节点链接\n4. 删除节点\n5. 服务状态\n6. 查看日志\n7. 重启节点服务\n8. 启动/停止服务\n9. 卸载\n10. 查询 BBR\n11. 开启 BBR\n0. 退出")
 		value, err := c.ask("请选择: ")
 		if errors.Is(err, io.EOF) {
 			return nil
@@ -370,6 +370,10 @@ func (c *console) menu(m *Manager) error {
 			}
 		case "8":
 			err = c.serviceControl(m)
+		case "10":
+			err = printBBRStatus()
+		case "11":
+			err = enableBBRAndReport()
 		case "9":
 			var removed bool
 			removed, err = c.uninstall(realUninstaller())

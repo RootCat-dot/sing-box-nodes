@@ -15,7 +15,7 @@ import (
 	"strings"
 )
 
-const version = "2.0.0"
+const version = "2.1.0"
 const coreVersion = "1.14.4"
 
 // coreBinarySHA256 是官方 sing-box 1.14.4 Linux 发行包内 sing-box

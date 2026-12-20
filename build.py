@@ -34,7 +34,7 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 CORE = "1.14.4"
 # Official release archive digests, verified by install.sh after download.
 ASSETS = {
@@ -59,6 +59,7 @@ SOURCES = [
     "uninstall.go",
     "cleanup.go",
     "status.go",
+    "bbr.go",
     "signals.go",
     "platform_linux.go",
     "platform_windows.go",
@@ -69,6 +70,7 @@ SOURCES = [
     "uninstall_test.go",
     "cleanup_test.go",
     "status_test.go",
+    "bbr_test.go",
     "recovery_test.go",
     "platform_linux_test.go",
     "build.py",

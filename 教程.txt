@@ -1,4 +1,4 @@
-Sing-box 节点工具 2.0.0 教程
+Sing-box 节点工具 2.1.0 教程
 
 一键安装（VPS 上 root 执行一条命令）：
 cd /root && rm -rf Sing-box Sing-box.tar.gz Sing-box.tar.gz.sha256 && curl -fsSL --retry 3 --connect-timeout 10 -o Sing-box.tar.gz https://gh-proxy.com/https://github.com/RootCat-dot/sing-box-nodes/releases/latest/download/Sing-box.tar.gz && curl -fsSL --retry 3 --connect-timeout 10 -o Sing-box.tar.gz.sha256 https://gh-proxy.com/https://github.com/RootCat-dot/sing-box-nodes/releases/latest/download/Sing-box.tar.gz.sha256 && sha256sum -c Sing-box.tar.gz.sha256 && tar --no-same-owner --no-same-permissions -xzf Sing-box.tar.gz && cd Sing-box && bash install.sh
@@ -16,6 +16,8 @@ cd /root && rm -rf Sing-box Sing-box.tar.gz Sing-box.tar.gz.sha256 && curl -fsSL
 7 重启节点服务
 8 启动/停止服务
 9 卸载
+10 查询 BBR
+11 开启 BBR
 0 退出
 
 卸载：菜单选 9，或 sb uninstall，全部删除不保留备份。
